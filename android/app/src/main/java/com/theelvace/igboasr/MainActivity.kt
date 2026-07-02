@@ -25,10 +25,11 @@ import kotlin.math.*
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var btnRecord: Button
+    private lateinit var btnRecord: com.google.android.material.floatingactionbutton.FloatingActionButton
     private lateinit var tvStatus: TextView
     private lateinit var tvTranscript: TextView
     private lateinit var btnClear: Button
+    private lateinit var waveform: WaveformView
 
     private var ortEnv: OrtEnvironment? = null
     private var encoderSession: OrtSession? = null
@@ -78,6 +79,7 @@ class MainActivity : AppCompatActivity() {
         tvStatus = findViewById(R.id.tvStatus)
         tvTranscript = findViewById(R.id.tvTranscript)
         btnClear = findViewById(R.id.btnClear)
+        waveform = findViewById(R.id.waveform)
 
         requestMicPermission()
         loadModels()
@@ -179,6 +181,12 @@ class MainActivity : AppCompatActivity() {
             while (isRecording) {
                 val read = audioRecord?.read(buffer, 0, buffer.size) ?: 0
                 if (read > 0) {
+                    var peak = 0
+                    for (n in 0 until read) {
+                        val a = abs(buffer[n].toInt())
+                        if (a > peak) peak = a
+                    }
+                    waveform.push(min(1f, (sqrt(peak / 32768.0) * 1.4).toFloat()))
                     synchronized(recordedSamples) {
                         recordedSamples.addAll(buffer.take(read).toList())
                     }
@@ -205,6 +213,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopRecordingAndTranscribe() {
         btnRecord.clearAnimation()
+        waveform.reset()
         btnRecord.backgroundTintList = android.content.res.ColorStateList.valueOf(
             android.graphics.Color.parseColor("#16A34A")
         )

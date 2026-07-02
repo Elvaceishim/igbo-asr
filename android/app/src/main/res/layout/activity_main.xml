@@ -44,7 +44,7 @@
                 android:id="@+id/tvTranscript"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="Hold the button and speak Igbo…"
+                android:hint="Hold the mic and speak Igbo…"
                 android:textColorHint="@color/muted"
                 android:textColor="@color/on_bg"
                 android:textSize="18sp"
@@ -62,17 +62,27 @@
         android:textColor="@color/muted"
         android:layout_marginTop="18dp" />
 
-    <com.google.android.material.button.MaterialButton
+    <com.theelvace.igboasr.WaveformView
+        android:id="@+id/waveform"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginTop="12dp"
+        android:layout_marginStart="28dp"
+        android:layout_marginEnd="28dp" />
+
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
         android:id="@+id/btnRecord"
-        android:layout_width="150dp"
-        android:layout_height="150dp"
-        android:layout_marginTop="10dp"
-        android:text="🎤"
-        android:textSize="44sp"
-        android:textColor="@color/on_primary"
-        android:backgroundTint="@color/brand_primary"
-        app:cornerRadius="75dp"
-        app:elevation="0dp" />
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:src="@drawable/ic_mic"
+        android:contentDescription="Hold to record"
+        app:backgroundTint="@color/brand_primary"
+        app:tint="@color/on_primary"
+        app:fabCustomSize="128dp"
+        app:maxImageSize="52dp"
+        app:elevation="6dp"
+        app:borderWidth="0dp" />
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/btnClear"
@@ -81,7 +91,7 @@
         android:layout_height="wrap_content"
         android:text="Clear"
         android:textColor="@color/muted"
-        android:layout_marginTop="4dp" />
+        android:layout_marginTop="6dp" />
 
     <TextView
         android:layout_width="wrap_content"
