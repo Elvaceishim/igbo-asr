@@ -30,6 +30,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvTranscript: TextView
     private lateinit var btnClear: Button
     private lateinit var waveform: WaveformView
+    private lateinit var glow: GlowView
 
     private var ortEnv: OrtEnvironment? = null
     private var encoderSession: OrtSession? = null
@@ -80,6 +81,7 @@ class MainActivity : AppCompatActivity() {
         tvTranscript = findViewById(R.id.tvTranscript)
         btnClear = findViewById(R.id.btnClear)
         waveform = findViewById(R.id.waveform)
+        glow = findViewById(R.id.glow)
 
         requestMicPermission()
         loadModels()
@@ -186,7 +188,9 @@ class MainActivity : AppCompatActivity() {
                         val a = abs(buffer[n].toInt())
                         if (a > peak) peak = a
                     }
-                    waveform.push(min(1f, (sqrt(peak / 32768.0) * 1.4).toFloat()))
+                    val amp = min(1f, (sqrt(peak / 32768.0) * 1.4).toFloat())
+                    waveform.push(amp)
+                    glow.setIntensity(amp)
                     synchronized(recordedSamples) {
                         recordedSamples.addAll(buffer.take(read).toList())
                     }
@@ -214,6 +218,7 @@ class MainActivity : AppCompatActivity() {
     private fun stopRecordingAndTranscribe() {
         btnRecord.clearAnimation()
         waveform.reset()
+        glow.setIntensity(0f)
         btnRecord.backgroundTintList = android.content.res.ColorStateList.valueOf(
             android.graphics.Color.parseColor("#16A34A")
         )

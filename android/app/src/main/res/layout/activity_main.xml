@@ -20,7 +20,7 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="Igbo Voice · offline, on-device"
+        android:text="On-device and offline."
         android:textSize="13sp"
         android:textColor="@color/muted"
         android:layout_marginTop="2dp" />
@@ -70,20 +70,35 @@
         android:layout_marginStart="28dp"
         android:layout_marginEnd="28dp" />
 
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        android:id="@+id/btnRecord"
+    <FrameLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:src="@drawable/ic_mic"
-        android:contentDescription="Hold to record"
-        app:backgroundTint="@color/brand_primary"
-        app:tint="@color/on_primary"
-        app:fabCustomSize="128dp"
-        app:maxImageSize="52dp"
-        app:elevation="6dp"
-        app:borderWidth="0dp"
-        app:shapeAppearanceOverlay="@style/CircleFab" />
+        android:layout_marginTop="4dp"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+        <com.theelvace.igboasr.GlowView
+            android:id="@+id/glow"
+            android:layout_width="224dp"
+            android:layout_height="224dp"
+            android:layout_gravity="center" />
+
+        <com.google.android.material.floatingactionbutton.FloatingActionButton
+            android:id="@+id/btnRecord"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:src="@drawable/ic_mic"
+            android:contentDescription="Hold to record"
+            android:foreground="@drawable/fab_sheen"
+            app:backgroundTint="@color/brand_primary"
+            app:tint="@color/on_primary"
+            app:fabCustomSize="128dp"
+            app:maxImageSize="52dp"
+            app:elevation="10dp"
+            app:borderWidth="0dp"
+            app:shapeAppearanceOverlay="@style/CircleFab" />
+    </FrameLayout>
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/btnClear"
@@ -97,7 +112,7 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="🔒 100% on your phone · no internet"
+        android:text="🔒 100% on your phone · No internet needed"
         android:textSize="11sp"
         android:textColor="@color/muted"
         android:layout_marginTop="2dp"
