@@ -82,7 +82,8 @@
         app:fabCustomSize="128dp"
         app:maxImageSize="52dp"
         app:elevation="6dp"
-        app:borderWidth="0dp" />
+        app:borderWidth="0dp"
+        app:shapeAppearanceOverlay="@style/CircleFab" />
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/btnClear"
