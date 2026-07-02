@@ -11,6 +11,17 @@ quantize_dynamic(
     weight_type=QuantType.QInt8,
 )
 
+# quantize_dynamic's shape inference bakes the dynamic cross-attn (enc_seq) axis to a
+# fixed 1500 on the past_cross inputs; restore it so the decoder accepts a variable
+# encoder length (content-aware / variable-window encoding).
+import onnx
+
+_m = onnx.load(OUTPUT)
+for _inp in _m.graph.input:
+    if "past_cross" in _inp.name:
+        _inp.type.tensor_type.shape.dim[2].dim_param = "enc_seq"
+onnx.save(_m, OUTPUT)
+
 size_mb = os.path.getsize(OUTPUT) / 1e6
 print(f"KV-cache decoder INT8 size: {size_mb:.1f} MB")
 
@@ -20,7 +31,7 @@ import numpy as np
 NUM_LAYERS = 12
 NUM_HEADS = 12
 HEAD_DIM = 64
-ENC_SEQ = 1500
+ENC_SEQ = 250  # short window — proves the dynamic cross-attn axis survived quantization
 D_MODEL = 768
 
 session = ort.InferenceSession(OUTPUT)
