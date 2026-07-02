@@ -16,8 +16,8 @@ This project fine-tunes Whisper Small for Igbo, exports it as a three-stage ONNX
 | --------------------------------------------------- | --------------------------------------------------------------- |
 | **Word Error Rate (FLEURS Igbo test, 969 samples)** | **41.95%** (down from 68.95% baseline)                          |
 | Model size on disk (on-device)                      | 319 MB (93 MB encoder + 54 MB cross-attention + 172 MB decoder) |
-| Decoder throughput                                  | ~9 tokens/second (Snapdragon 678, CPU-only)                     |
-| End-to-end latency, short utterance                 | ~6–8 seconds                                                    |
+| End-to-end latency (short utterance)                | **~1.2 s** (was ~6–8 s — see optimization below)                |
+| Decoder throughput                                  | ~20 tokens/second (Snapdragon 678, CPU-only)                    |
 
 These are real numbers, measured directly on-device with `System.nanoTime()` instrumentation around each inference stage. Not estimated.
 
@@ -57,21 +57,42 @@ While re-exporting the decoder after a later training run, I hit a failure mode 
 - Always verify WER on the full FLEURS test set before pushing any model. val_loss is not a reliable proxy.
 - ONNX decoder output tensors must be interleaved per-layer, not grouped by type, or the export silently mislabels outputs.
 
-## On-device benchmarks
+## On-device benchmarks & optimization
 
-Measured on a Redmi Note 10 (Snapdragon 678, no NPU/GPU delegation — CPU-only ONNX Runtime inference), instrumented directly in the app with `System.nanoTime()`:
+Measured on a Redmi Note 10 (Snapdragon 678, CPU-only ONNX Runtime), instrumented directly in the app with `System.nanoTime()`. The headline optimization — **content-aware variable-length encoding** — takes a short utterance from ~6–8 s to **~1.2 s**:
 
-| Stage                                  | Latency     |
-| -------------------------------------- | ----------- |
-| Mel extraction (on-device, Kotlin DFT) | ~675–715 ms |
-| Encoder inference                      | ~3.8–4.1 s  |
-| Cross-attention initialization         | ~0.9 s      |
-| Decoder, per token                     | ~99 ms      |
-| **Total, short utterance**             | **~6–8 s**  |
+| Stage                                  | Fixed 30 s window | Variable 5 s window | Speedup |
+| -------------------------------------- | ----------------- | ------------------- | ------- |
+| Mel extraction (on-device Kotlin DFT)  | ~700 ms           | ~130 ms             | ~5×     |
+| Encoder inference                      | ~3900 ms          | ~470 ms             | **~8×** |
+| Cross-attention init                   | ~900 ms           | ~130 ms             | ~7×     |
+| Decoder, per token                     | ~99 ms            | ~44 ms              | ~2×     |
+| **Total, short utterance**             | **~6–8 s**        | **~1.2 s**          | **~6×** |
 
-The decoder runs at **~9 tokens/second**. It was ~10× slower until I fixed a memory bug: the app had been rebuilding the ~110 MB of cross-attention input tensors on _every single token_. Since those K/V are identical across decode steps, building them once and reusing them both eliminated intermittent out-of-memory crashes and cut per-token time from ~1 s to ~99 ms. The encoder (~3.9 s, fixed) is now the dominant cost.
+### 1. Content-aware variable-length encoding (main win)
 
-**Model size:** 319 MB total on-device (93 MB encoder + 54 MB cross-attention + 172 MB decoder), down from Whisper Small's ~970 MB unquantized checkpoint — roughly a 3x reduction. The cross-attention component is kept FP32 deliberately: INT8 quantization there introduced just enough numerical drift to derail decoder attention entirely, even though the same quantization was safe for the encoder and decoder. Documented as a real, measured tradeoff, not an oversight.
+Whisper always processes a fixed 30-second window (3000 mel frames), no matter how long you actually spoke — so a 4-second utterance wastes ~85% of the encoder's compute on padded silence. I made the whole pipeline **length-aware**: measure the audio, pad only to the nearest small window (5/10/15/20/30 s), and encode just those frames. Encoder cost scales with sequence length, so a 5 s clip encodes 250 frames instead of 1500 — and because the cross-attention initializer and the decoder's cross-attention both operate over the encoder output, they speed up too. **~6× lower end-to-end latency, no accuracy loss** (verified token-for-token against the full-window pipeline at both 5 s and 30 s).
+
+This required exporting all three ONNX stages with dynamic sequence-length axes — including a custom encoder wrapper that slices Whisper's fixed 1500-position embedding to the actual length — and _preserving_ those dynamic axes through INT8 quantization, which `onnxslim` and `quantize_dynamic` both silently bake back to 3000 if you let them.
+
+### 2. Execution-provider evaluation (measured, not assumed)
+
+Before optimizing the algorithm, I benchmarked ONNX Runtime's Arm acceleration paths on the encoder:
+
+| Execution provider              | Encoder latency |
+| ------------------------------- | --------------- |
+| Default CPU (MLAS / Arm NEON)   | 3912 ms         |
+| CPU + graph-opt + all cores     | **3685 ms**     |
+| XNNPACK                         | 3966 ms         |
+| NNAPI                           | 5230 ms         |
+
+The tuned CPU path won: XNNPACK was flat and **NNAPI regressed 34%** — an INT8 dynamic-quantized graph falls back to CPU for unsupported ops and pays partitioning overhead, and the 678's NNAPI driver is weak. So the real win had to come from _reducing compute_ (variable-length encoding), not hardware offload. The app ships the tuned CPU config.
+
+### 3. Cross-attention tensor reuse (crash fix + ~10× decoder)
+
+The decoder had been rebuilding ~110 MB of cross-attention input tensors on _every token_. Those K/V are constant across decode steps, so building them once and reusing them eliminated intermittent out-of-memory crashes and cut per-token decode time ~10×.
+
+**Model size:** 319 MB on-device (93 + 54 + 172 MB), down from Whisper Small's ~970 MB — ~3× via INT8 quantization. The cross-attention initializer is kept FP32 deliberately: INT8 there introduced enough numerical drift to derail decoder attention entirely.
 
 ## Setup instructions
 
@@ -106,7 +127,7 @@ Training and evaluation code is in `/training`, and ONNX export/quantization cod
 
 - **41.95% WER is a real number, not a polished demo statistic.** Short, clear utterances transcribe well. Longer or more complex sentences show the model's actual error rate. I'd rather report this accurately than imply more than the model delivers.
 - **Live microphone audio is harder than clean test-set audio.** The 41.95% is measured on FLEURS studio recordings; real phone-mic input (background noise, natural pacing) performs worse. On long or complex live sentences the model can fail to emit an end-of-sentence token and ramble until the token cap — short, clear utterances are the reliable sweet spot.
-- **The encoder (~3.9 s, fixed) now dominates latency.** After the cross-tensor fix the decoder is fast (~9 tok/s), so the next optimization is NNAPI or GPU/DSP delegation to offload the encoder — which this submission doesn't yet use.
+- **Latency scales with how long you speak.** Content-aware encoding makes a short sentence run in ~1.2 s, but a full 30 s clip still takes several seconds. Further speedups would need hardware offload (NNAPI / GPU-DSP), which _regressed_ on this INT8 graph in our benchmarks — a measured dead-end, not an untried idea.
 
 ## What's reusable here, beyond this specific model
 
