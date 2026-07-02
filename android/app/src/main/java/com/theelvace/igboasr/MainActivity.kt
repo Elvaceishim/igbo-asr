@@ -187,17 +187,28 @@ class MainActivity : AppCompatActivity() {
         }
         recordingThread?.start()
 
-        tvStatus.text = "Recording..."
+        tvStatus.text = "Listening…"
         btnRecord.backgroundTintList = android.content.res.ColorStateList.valueOf(
-            android.graphics.Color.parseColor("#FF4444")
+            android.graphics.Color.parseColor("#EF4444")
         )
+        val pulse = android.view.animation.ScaleAnimation(
+            1f, 1.08f, 1f, 1.08f,
+            android.view.animation.Animation.RELATIVE_TO_SELF, 0.5f,
+            android.view.animation.Animation.RELATIVE_TO_SELF, 0.5f
+        ).apply {
+            duration = 450
+            repeatCount = android.view.animation.Animation.INFINITE
+            repeatMode = android.view.animation.Animation.REVERSE
+        }
+        btnRecord.startAnimation(pulse)
     }
 
     private fun stopRecordingAndTranscribe() {
+        btnRecord.clearAnimation()
         btnRecord.backgroundTintList = android.content.res.ColorStateList.valueOf(
-            android.graphics.Color.parseColor("#1DB954")
+            android.graphics.Color.parseColor("#16A34A")
         )
-        tvStatus.text = "Transcribing..."
+        tvStatus.text = "Transcribing…"
 
         isRecording = false
         recordingThread?.join()
@@ -219,13 +230,15 @@ class MainActivity : AppCompatActivity() {
                 val serviceIntent = Intent(this, InferenceService::class.java)
                 startForegroundService(serviceIntent)
 
+                val t0 = System.nanoTime()
                 val transcript = transcribe(audioFloats)
+                val secs = (System.nanoTime() - t0) / 1e9
 
                 stopService(serviceIntent)
 
                 runOnUiThread {
                     if (transcript.isNotEmpty()) tvTranscript.append(transcript + " ")
-                    tvStatus.text = "Done — hold to speak again"
+                    tvStatus.text = "Done in %.1fs · hold to speak again".format(secs)
                 }
             } catch (e: Exception) {
                 runOnUiThread { tvStatus.text = "Error: ${e.message}" }
