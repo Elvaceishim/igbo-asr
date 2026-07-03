@@ -64,10 +64,12 @@ Measured on a Redmi Note 10 (Snapdragon 678, CPU-only ONNX Runtime), instrumente
 | Stage                                  | Fixed 30 s window | Variable 5 s window | Speedup |
 | -------------------------------------- | ----------------- | ------------------- | ------- |
 | Mel extraction (on-device Kotlin DFT)  | ~700 ms           | ~130 ms             | ~5×     |
-| Encoder inference                      | ~3900 ms          | ~470 ms             | **~8×** |
+| Encoder inference                      | ~3900 ms          | ~405 ms             | **~9×** |
 | Cross-attention init                   | ~900 ms           | ~130 ms             | ~7×     |
 | Decoder, per token                     | ~99 ms            | ~44 ms              | ~2×     |
 | **Total, short utterance**             | **~6–8 s**        | **~1.2 s**          | **~6×** |
+
+Variable-window figures are the median of five back-to-back runs at steady state. The first transcription after launch pays a one-time warmup (mel ~320 ms, cold JIT/allocation) before settling to the numbers above; the decoder per-token cost is stable across runs while total latency scales with how many tokens the utterance produces.
 
 ### 1. Content-aware variable-length encoding (main win)
 
