@@ -449,8 +449,9 @@ class MainActivity : AppCompatActivity() {
             .trim()
     }
 
-    // TEMP benchmark: times the encoder under different ONNX Runtime execution-provider
-    // configs so we can pick the fastest on this Arm device. Logs to Logcat tag EPBENCH.
+    // Diagnostic behind the execution-provider comparison in the README: times the encoder
+    // under different ONNX Runtime EP configs (default CPU, tuned CPU, XNNPACK, NNAPI) on
+    // this Arm device. Logs to Logcat tag EPBENCH.
     private fun benchmarkEncoderEPs() {
         val env = ortEnv ?: return
         val encPath = File(filesDir, "whisper_encoder_int8.onnx").absolutePath
