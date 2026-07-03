@@ -59,9 +59,9 @@ I think it's important to mention that while re-exporting the decoder after a la
 
 My read on this: IgboSynCorp's oral-narrative recording style is acoustically and stylistically distant enough from FLEURS' read-speech style that training on it pulls the model away from the specific distribution it's evaluated against, even though the data itself is clean and the extraction pipeline worked correctly. I kept the verified 62.45% model rather than ship a result that looked better on training metrics but tested worse. I've included the [IgboSynCorp extraction code](igbosyncorp_extraction/extract_segments.py) in this repo since the corpus itself is a real resource for future Igbo NLP work, even though it didn't help this specific benchmark.
 
-**Full fine-tune + NaijaVoices:** With the 62.45% LoRA baseline established, I switched to a warm-start full fine-tune where I merged the adapter into the base model, then fine-tuned the whole network. The inference model stays the same size (still whisper-small and on-device-safe), but a full network has far more capacity than a 3.5M-parameter adapter. With SpecAugment added and checkpoints selected on FLEURS _validation_ (not test, to avoid fitting the reported number), this reached **48.58% on the FLEURS test set**. Then I streamed in **NaijaVoices** ([`naijavoices/naijavoices-dataset`](https://huggingface.co/datasets/naijavoices/naijavoices-dataset)), a ~600-hour Igbo read-speech corpus. 10k utterances took it to 42.75% validation; scaling to **~25k utterances reached 40.02% validation / 41.95% on the held-out FLEURS test set** — the deployed model. Unlike IgboSynCorp, NaijaVoices is domain-compatible with FLEURS and helped from the first epoch. (A follow-up pass that heavily oversampled FLEURS to chase the last two points just overfit at 40.62% validation, so I kept the 25k model.) Training code: `training/train_full_finetune.py`.
+**Full fine-tune + NaijaVoices:** With the 62.45% LoRA baseline established, I switched to a warm-start full fine-tune where I merged the adapter into the base model, then fine-tuned the whole network. The inference model stays the same size (still whisper-small and on-device-safe), but a full network has far more capacity than a 3.5M-parameter adapter. With SpecAugment added and checkpoints selected on FLEURS _validation_ (not test, to avoid fitting the reported number), this reached **48.58% on the FLEURS test set**. Then I streamed in **NaijaVoices** ([`naijavoices/naijavoices-dataset`](https://huggingface.co/datasets/naijavoices/naijavoices-dataset)), a ~600-hour Igbo read-speech corpus. 10k utterances took it to 42.75% validation; and scaling to **~25k utterances reached 40.02% validation / 41.95% on the held-out FLEURS test set**. This is the model I deployed. Unlike IgboSynCorp, NaijaVoices is domain-compatible with FLEURS and helped from the first epoch. (A follow-up pass that heavily oversampled FLEURS to chase the last two points just overfit at 40.62% validation, so I kept the 25k model.) Training code: `training/train_full_finetune.py`.
 
-**Hard rules I learned:**
+**Hard lessons I learned:**
 
 - Never set `forced_decoder_ids` during training. Set it only at inference. Setting it during training corrupted an entire run (115% WER) before I caught it.
 - Always verify WER on the full FLEURS test set before pushing any model. val_loss is not a reliable proxy.
@@ -69,7 +69,7 @@ My read on this: IgboSynCorp's oral-narrative recording style is acoustically an
 
 ## On-device benchmarks & optimization
 
-Measured on a Redmi Note 10 (Snapdragon 678, CPU-only ONNX Runtime), instrumented directly in the app with `System.nanoTime()`. The headline optimization — **content-aware variable-length encoding** — takes a short utterance from ~6–8 s to **~1.2 s**:
+I measured he benchmarks on a Redmi Note 10 with Snapdragon 678 and CPU-only ONNX Runtime, and instrumented directly in the app with `System.nanoTime()`. The headline optimization takes a short utterance from ~6–8 s to **~1.2 s**:
 
 | Stage                                 | Fixed 30 s window | Variable 5 s window | Speedup |
 | ------------------------------------- | ----------------- | ------------------- | ------- |
@@ -77,17 +77,17 @@ Measured on a Redmi Note 10 (Snapdragon 678, CPU-only ONNX Runtime), instrumente
 | Encoder inference                     | ~3900 ms          | ~405 ms             | **~9×** |
 | Cross-attention init                  | ~900 ms           | ~130 ms             | ~7×     |
 | Decoder, per token                    | ~99 ms            | ~44 ms              | ~2×     |
-| **Total, short utterance**            | **~6–8 s**        | **~1.2 s**          | **~6×** |
+| **Total (short utterance)**           | **~6–8 s**        | **~1.2 s**          | **~6×** |
 
 Variable-window figures are the median of five back-to-back runs at steady state. The first transcription after launch pays a one-time warmup (mel ~320 ms, cold JIT/allocation) before settling to the numbers above; the decoder per-token cost is stable across runs while total latency scales with how many tokens the utterance produces.
 
 ### 1. Content-aware variable-length encoding (main win)
 
-Whisper always processes a fixed 30-second window (3000 mel frames), no matter how long you actually spoke — so a 4-second utterance wastes ~85% of the encoder's compute on padded silence. I made the whole pipeline **length-aware**: measure the audio, pad only to the nearest small window (5/10/15/20/30 s), and encode just those frames. Encoder cost scales with sequence length, so a 5 s clip encodes 250 frames instead of 1500 — and because the cross-attention initializer and the decoder's cross-attention both operate over the encoder output, they speed up too. **~6× lower end-to-end latency, no accuracy loss** (verified token-for-token against the full-window pipeline at both 5 s and 30 s).
+Whisper always processes a fixed 30-second window (3000 mel frames), no matter how long you actually spoke, so a 4-second utterance wastes ~85% of the encoder's compute on padded silence. I made the whole pipeline **length-aware**: measure the audio, pad only to the nearest small window (5/10/15/20/30 secs), and encode just those frames. Encoder cost scales with sequence length, so a 5 seconds clip encodes 250 frames instead of 1500. And because the cross-attention initializer and the decoder's cross-attention both operate over the encoder output, they speed up too. **~6× lower end-to-end latency, no accuracy loss** (verified token-for-token against the full-window pipeline at both 5 s and 30 s).
 
-This required exporting all three ONNX stages with dynamic sequence-length axes — including a custom encoder wrapper that slices Whisper's fixed 1500-position embedding to the actual length — and _preserving_ those dynamic axes through INT8 quantization, which `onnxslim` and `quantize_dynamic` both silently bake back to 3000 if you let them.
+This required exporting all three ONNX stages with dynamic sequence-length axes, including a custom encoder wrapper that slices Whisper's fixed 1500-position embedding to the actual length, and preserving those dynamic axes through INT8 quantization, which `onnxslim` and `quantize_dynamic` both silently bake back to 3000 if you let them.
 
-### 2. Execution-provider evaluation (measured, not assumed)
+### 2. Execution-provider evaluation (measured)
 
 Before optimizing the algorithm, I benchmarked ONNX Runtime's Arm acceleration paths on the encoder:
 
@@ -98,20 +98,20 @@ Before optimizing the algorithm, I benchmarked ONNX Runtime's Arm acceleration p
 | XNNPACK                       | 3966 ms         |
 | NNAPI                         | 5230 ms         |
 
-The tuned CPU path won: XNNPACK was flat and **NNAPI regressed 34%** — an INT8 dynamic-quantized graph falls back to CPU for unsupported ops and pays partitioning overhead, and the 678's NNAPI driver is weak. So the real win had to come from _reducing compute_ (variable-length encoding), not hardware offload. The app ships the tuned CPU config.
+The tuned CPU path won: XNNPACK was flat and **NNAPI regressed 34%**. An INT8 dynamic-quantized graph falls back to CPU for unsupported ops and pays partitioning overhead, and the 678's NNAPI driver is weak. So the real win had to come from reducing compute (variable-length encoding), not hardware offload. The app ships the tuned CPU config.
 
 ### 3. Cross-attention tensor reuse (crash fix + ~10× decoder)
 
-The decoder had been rebuilding ~110 MB of cross-attention input tensors on _every token_. Those K/V are constant across decode steps, so building them once and reusing them eliminated intermittent out-of-memory crashes and cut per-token decode time ~10×.
+The decoder had been rebuilding ~110 MB of cross-attention input tensors on every token. Those K/V are constant across decode steps, so building them once and reusing them eliminated intermittent out-of-memory crashes and cut per-token decode time ~10×.
 
-**Model size:** 319 MB on-device (93 + 54 + 172 MB), down from Whisper Small's ~970 MB — ~3× via INT8 quantization. The cross-attention initializer is kept FP32 deliberately: INT8 there introduced enough numerical drift to derail decoder attention entirely.
+**Model size:** 319 MB on-device (93 + 54 + 172 MB), down from Whisper Small's ~970 MB. That's ~3× via INT8 quantization. The cross-attention initializer is kept FP32 deliberately as the INT8 there introduced enough numerical drift to derail decoder attention entirely.
 
 ## Setup instructions
 
 ### Requirements
 
 - Android device, API 26+ (tested on Redmi Note 10, Snapdragon 678)
-- Python 3.12 with `torch`, `transformers`, `peft`, `onnxruntime` (only needed to reproduce training/export — not to run the app)
+- Python 3.12 with `torch`, `transformers`, `peft`, `onnxruntime` (only needed to reproduce training/export, not to run the app)
 
 ### Running the app
 
@@ -125,9 +125,9 @@ The decoder had been rebuilding ~110 MB of cross-attention input tensors on _eve
    done
    ```
 3. Build and install the Android app via Android Studio
-4. Hold the record button, speak Igbo, release
+4. Hold the record button, speak Igbo and release
 
-Everything runs on-device. No server or network connection required.
+Everything runs on-device. No server or network connection is required.
 
 ### Reproducing the model
 
@@ -135,10 +135,10 @@ Training and evaluation code is in `/training`, and ONNX export/quantization cod
 
 > **Export note:** the ONNX export scripts must run on the pinned stack (`torch==2.2.2`, `transformers==4.46.3`). Newer versions switch `torch.onnx` to a different exporter (writes weights as external data) and reject the legacy KV-cache format the decoder export relies on. `export/test_parity_kvcache.py` verifies the exported INT8 pipeline reproduces PyTorch token-for-token before deployment.
 
-## Limitations, honestly stated
+## Honest Limitations
 
-- **41.95% WER is a real number, not a polished demo statistic.** Short, clear utterances transcribe well. Longer or more complex sentences show the model's actual error rate. I'd rather report this accurately than imply more than the model delivers.
-- **Live microphone audio is harder than clean test-set audio.** The 41.95% is measured on FLEURS studio recordings; real phone-mic input (background noise, natural pacing) performs worse. On long or complex live sentences the model can fail to emit an end-of-sentence token and ramble until the token cap — short, clear utterances are the reliable sweet spot.
+- **41.95% WER, down from a 68.95% zero-shot baseline — is a real, held-out number, not a polished demo statistic.** Short, clear utterances transcribe well; longer or more complex sentences show the model's true error rate. I'd rather report this accurately than imply more than the model delivers.
+- **Live microphone audio is harder than clean test-set audio.** The 41.95% is measured on FLEURS studio recordings. This means that real phone-mic input with background noise and natural pacing performs worse. On long or complex live sentences the model can fail to emit an end-of-sentence token and ramble until the token cap — short, clear utterances are the reliable sweet spot.
 - **Latency scales with how long you speak.** Content-aware encoding makes a short sentence run in ~1.2 s, but a full 30 s clip still takes several seconds. Further speedups would need hardware offload (NNAPI / GPU-DSP), which _regressed_ on this INT8 graph in our benchmarks — a measured dead-end, not an untried idea.
 
 ## What's reusable here, beyond this specific model
