@@ -137,9 +137,9 @@ Training and evaluation code is in `/training`, and ONNX export/quantization cod
 
 ## Honest Limitations
 
-- **41.95% WER, down from a 68.95% zero-shot baseline — is a real, held-out number, not a polished demo statistic.** Short, clear utterances transcribe well; longer or more complex sentences show the model's true error rate. I'd rather report this accurately than imply more than the model delivers.
-- **Live microphone audio is harder than clean test-set audio.** The 41.95% is measured on FLEURS studio recordings. This means that real phone-mic input with background noise and natural pacing performs worse. On long or complex live sentences the model can fail to emit an end-of-sentence token and ramble until the token cap — short, clear utterances are the reliable sweet spot.
-- **Latency scales with how long you speak.** Content-aware encoding makes a short sentence run in ~1.2 s, but a full 30 s clip still takes several seconds. Further speedups would need hardware offload (NNAPI / GPU-DSP), which _regressed_ on this INT8 graph in our benchmarks — a measured dead-end, not an untried idea.
+- **41.95% WER, down from a 68.95% zero-shot baseline.** This is a real, held-out number, not a polished demo statistic. Short, clear utterances transcribe well. Longer or more complex sentences show the model's true error rate. I'd rather report this accurately than imply more than the model delivers.
+- **Live microphone audio is harder than clean test-set audio.** The 41.95% is measured on FLEURS studio recordings. This means that real phone-mic input with background noise and natural pacing performs worse. On long or complex utterances, the model can fail to emit an end-of-sentence token and will stop at the token cap rather than finishing cleanly. Short and clear utterances are the reliable sweet spot.
+- **Latency scales with how long you speak.** Content-aware encoding makes a short sentence run in ~1.2 s, but a full 30 s clip still takes several seconds. Further speedups would need hardware offload (NNAPI / GPU-DSP), which regressed on this INT8 graph in our benchmarks.
 
 ## What's reusable here, beyond this specific model
 
@@ -151,7 +151,7 @@ Training and evaluation code is in `/training`, and ONNX export/quantization cod
 
 The **code** in this repository is MIT licensed.
 
-**Model weights and training data** carry the licenses of their sources — honor these if you reuse the fine-tuned model:
+**Model weights and training data** carry the licenses of their sources. Honor these if you reuse the fine-tuned model:
 
 - Base model: OpenAI Whisper (MIT)
 - FLEURS (CC-BY-4.0), Common Voice Igbo (CC0)
