@@ -6,9 +6,9 @@ An offline, on-device speech recognition system for the Igbo language, built for
 
 ## Why I built this
 
-I'm a native Igbo speaker, and there's no real on-device speech-to-text for my language. Not on phones, not anywhere that doesn't ship your voice off to the cloud first. With 35+ million Igbo speakers and a language that's officially endangered according to UNESCO, that gap felt worth closing — not with a cloud API wrapper, but with a model that actually runs on the kind of phone most Igbo speakers carry: mid-range Android, no NPU, no GPU acceleration, just a CPU and ONNX Runtime.
+I'm a native Igbo speaker, and there's no real on-device speech-to-text tool for my language. Not on phones, not anywhere that doesn't ship your voice off to the cloud first. With 35+ million Igbo speakers and a language that's officially endangered according to UNESCO, that gap felt worth closing. Not with a cloud API wrapper, but with a model that actually runs on the kind of phone most Igbo speakers carry: mid-range Android, no NPU, no GPU acceleration, just a CPU and ONNX Runtime.
 
-This project fine-tunes Whisper Small for Igbo, exports it as a three-stage ONNX pipeline, and runs it fully on-device on a Redmi Note 10 (Snapdragon 678) — a five-year-old mid-tier chip. This device is deliberately chosen because if it works there, it works on most phones in the hands of the people who'd actually use it.
+This project fine-tunes Whisper Small for Igbo, exports it as a three-stage ONNX pipeline, and runs it fully on-device on a phone with a five-year-old mid-tier chip, a Redmi Note 10 (Snapdragon 678). This device is deliberately chosen because if it works there, it works on most phones in the hands of the people who'd actually use it.
 
 ## Results
 
@@ -19,23 +19,30 @@ This project fine-tunes Whisper Small for Igbo, exports it as a three-stage ONNX
 | End-to-end latency (short utterance)                | **~1.2 s** (was ~6–8 s — see optimization below)                |
 | Decoder throughput                                  | ~20 tokens/second (Snapdragon 678, CPU-only)                    |
 
-These are real numbers, measured directly on-device with `System.nanoTime()` instrumentation around each inference stage. Not estimated.
+These are not estimated numbers. They are real numbers, measured directly on-device with `System.nanoTime()` instrumentation around each inference stage.
 
 **How WER got here:** 68.95% (zero-shot baseline) → 62.45% (LoRA on FLEURS + Common Voice) → 48.58% (warm-start full fine-tune) → **41.95%** (+ ~25k utterances of NaijaVoices read speech). The deployed model is [`theelvace/whisper-small-igbo-25k`](https://huggingface.co/theelvace/whisper-small-igbo-25k). Full story in [Training methodology](#training-methodology).
 
 ## Architecture
 
-Whisper's standard encoder-decoder architecture doesn't export cleanly to a single ONNX graph for streaming, on-device generation — the decoder needs to attend to fixed encoder output across many autoregressive steps, and naively re-running the full encoder-decoder stack per token is far too slow for a mobile CPU. I split inference into three stages:
+Whisper's standard encoder-decoder architecture doesn't export cleanly to a single ONNX graph for streaming and on-device generation. The decoder needs to attend to fixed encoder output across many autoregressive steps, and naively re-running the full encoder-decoder stack per token is far too slow for a mobile CPU. I split inference into three stages:
 
 ```
 Audio → Mel spectrogram → [Encoder] → [Cross-attention init] → [KV-cache decoder loop] → Text
 ```
 
-1. **Encoder** (93 MB, INT8): converts the 80×3000 mel spectrogram into 1500×768 hidden states. Runs once per utterance.
-2. **Cross-attention initializer** (54 MB, kept FP32 deliberately — more on why below): pre-computes the cross-attention key/value cache from the encoder output. Also runs once per utterance.
-3. **KV-cache decoder** (172 MB, INT8): greedy-decodes one token at a time, reusing both the pre-computed cross-attention cache and a growing self-attention cache, so each step only processes a single new token rather than the whole sequence so far. Because the cross-attention K/V are constant across steps, the decoder outputs only the self-attention cache and the app reuses the cross tensors — a change that cut per-token time ~10× (see On-device benchmarks).
+1. **Encoder** (93 MB, INT8): The encoder converts the 80×3000 mel spectrogram into 1500×768 hidden states. It runs once per utterance.
+2. **Cross-attention initializer** (54 MB, kept FP32 deliberately — more on why below): It pre-computes the cross-attention key/value cache from the encoder output. Also runs once per utterance.
+3. **KV-cache decoder** (172 MB, INT8): This greedy-decodes one token at a time, reusing both the pre-computed cross-attention cache and a growing self-attention cache, so each step only processes a single new token rather than the whole sequence so far. Because the cross-attention K/V are constant across steps, the decoder outputs only the self-attention cache and the app reuses the cross tensors. This is a change that cut per-token time ~10× (see On-device benchmarks).
 
-Mel spectrogram extraction runs on-device in Kotlin (`computeLogMel` in `MainActivity.kt`). Getting it numerically identical to Whisper's reference was the subtlest correctness problem in the project: a first from-scratch implementation drifted enough to derail the decoder's cross-attention, so I initially offloaded it to a local server running the same `transformers` feature extractor the model was trained with. I later traced the drift to three specific mismatches — using the magnitude spectrum instead of power, framing without the centered/reflect-padded STFT (which also produced the wrong frame count), and a triangular filterbank missing Slaney mel-scale normalization — and fixed all three. The corrected Kotlin mel now matches the `transformers` extractor to ~1e-5 (verified in `mel_parity.py`), so the entire pipeline runs on-device with nothing offloaded.
+Mel spectrogram extraction runs on-device in Kotlin (`computeLogMel` in `MainActivity.kt`). Getting it numerically identical to Whisper's reference was the subtlest correctness problem in the project: a first from-scratch implementation drifted enough to derail the decoder's cross-attention, so I initially offloaded it to a local server running the same `transformers` feature extractor the model was trained with. I later traced the drift to three specific mismatches:
+i. Using the magnitude spectrum instead of power
+ii. Framing without the centered/reflect-padded STFT (which also produced the wrong frame count)
+iii. A triangular filterbank missing Slaney mel-scale normalization
+
+I fixed all three.
+
+The corrected Kotlin mel now matches the `transformers` extractor to ~1e-5 (verified in `mel_parity.py`), so the entire pipeline runs on-device with nothing offloaded.
 
 ### A bug worth describing
 
@@ -61,13 +68,13 @@ While re-exporting the decoder after a later training run, I hit a failure mode 
 
 Measured on a Redmi Note 10 (Snapdragon 678, CPU-only ONNX Runtime), instrumented directly in the app with `System.nanoTime()`. The headline optimization — **content-aware variable-length encoding** — takes a short utterance from ~6–8 s to **~1.2 s**:
 
-| Stage                                  | Fixed 30 s window | Variable 5 s window | Speedup |
-| -------------------------------------- | ----------------- | ------------------- | ------- |
-| Mel extraction (on-device Kotlin DFT)  | ~700 ms           | ~130 ms             | ~5×     |
-| Encoder inference                      | ~3900 ms          | ~405 ms             | **~9×** |
-| Cross-attention init                   | ~900 ms           | ~130 ms             | ~7×     |
-| Decoder, per token                     | ~99 ms            | ~44 ms              | ~2×     |
-| **Total, short utterance**             | **~6–8 s**        | **~1.2 s**          | **~6×** |
+| Stage                                 | Fixed 30 s window | Variable 5 s window | Speedup |
+| ------------------------------------- | ----------------- | ------------------- | ------- |
+| Mel extraction (on-device Kotlin DFT) | ~700 ms           | ~130 ms             | ~5×     |
+| Encoder inference                     | ~3900 ms          | ~405 ms             | **~9×** |
+| Cross-attention init                  | ~900 ms           | ~130 ms             | ~7×     |
+| Decoder, per token                    | ~99 ms            | ~44 ms              | ~2×     |
+| **Total, short utterance**            | **~6–8 s**        | **~1.2 s**          | **~6×** |
 
 Variable-window figures are the median of five back-to-back runs at steady state. The first transcription after launch pays a one-time warmup (mel ~320 ms, cold JIT/allocation) before settling to the numbers above; the decoder per-token cost is stable across runs while total latency scales with how many tokens the utterance produces.
 
@@ -81,12 +88,12 @@ This required exporting all three ONNX stages with dynamic sequence-length axes 
 
 Before optimizing the algorithm, I benchmarked ONNX Runtime's Arm acceleration paths on the encoder:
 
-| Execution provider              | Encoder latency |
-| ------------------------------- | --------------- |
-| Default CPU (MLAS / Arm NEON)   | 3912 ms         |
-| CPU + graph-opt + all cores     | **3685 ms**     |
-| XNNPACK                         | 3966 ms         |
-| NNAPI                           | 5230 ms         |
+| Execution provider            | Encoder latency |
+| ----------------------------- | --------------- |
+| Default CPU (MLAS / Arm NEON) | 3912 ms         |
+| CPU + graph-opt + all cores   | **3685 ms**     |
+| XNNPACK                       | 3966 ms         |
+| NNAPI                         | 5230 ms         |
 
 The tuned CPU path won: XNNPACK was flat and **NNAPI regressed 34%** — an INT8 dynamic-quantized graph falls back to CPU for unsupported ops and pays partitioning overhead, and the 678's NNAPI driver is weak. So the real win had to come from _reducing compute_ (variable-length encoding), not hardware offload. The app ships the tuned CPU config.
 
