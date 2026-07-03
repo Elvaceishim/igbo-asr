@@ -36,9 +36,10 @@ Audio → Mel spectrogram → [Encoder] → [Cross-attention init] → [KV-cache
 3. **KV-cache decoder** (172 MB, INT8): This greedy-decodes one token at a time, reusing both the pre-computed cross-attention cache and a growing self-attention cache, so each step only processes a single new token rather than the whole sequence so far. Because the cross-attention K/V are constant across steps, the decoder outputs only the self-attention cache and the app reuses the cross tensors. This is a change that cut per-token time ~10× (see On-device benchmarks).
 
 Mel spectrogram extraction runs on-device in Kotlin (`computeLogMel` in `MainActivity.kt`). Getting it numerically identical to Whisper's reference was the subtlest correctness problem in the project: a first from-scratch implementation drifted enough to derail the decoder's cross-attention, so I initially offloaded it to a local server running the same `transformers` feature extractor the model was trained with. I later traced the drift to three specific mismatches:
-i. Using the magnitude spectrum instead of power
-ii. Framing without the centered/reflect-padded STFT (which also produced the wrong frame count)
-iii. A triangular filterbank missing Slaney mel-scale normalization
+
+1. Using the **magnitude spectrum instead of power**.
+2. **Framing without the centered/reflect-padded STFT** (which also produced the wrong frame count).
+3. A triangular filterbank **missing Slaney mel-scale normalization**.
 
 I fixed all three.
 
