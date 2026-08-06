@@ -1,4 +1,4 @@
-# PS. This project began in June 2026, during the Arm Create: AI Optimisation Challenge period.
+# PS. This project began in June 2026, during the Arm Create: AI Optimization Challenge period.
 
 # Olu Igbo
 
