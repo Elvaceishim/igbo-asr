@@ -1,3 +1,5 @@
+# PS. This project began in June 2026, during the Arm Create: AI Optimisation Challenge period.
+
 # Olu Igbo
 
 _"Olu Igbo" — Igbo Voice._
